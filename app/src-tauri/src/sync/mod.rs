@@ -629,8 +629,7 @@ mod tests {
         run(&b);
         let st = b.status();
         assert!(st.peers.iter().all(|p| p.error.is_none()), "{:?}", st.peers);
-        let sep = std::path::MAIN_SEPARATOR;
-        let win_cwd = format!("D:\\code{sep}app");
+        let win_cwd = "D:\\code\\app".to_string();
         let win_dir = win.join("projects").join(sessions::encode_project_dir(&win_cwd));
         let got = fs::read_to_string(win_dir.join("s1.jsonl")).unwrap();
         assert_eq!(got.lines().count(), 2);

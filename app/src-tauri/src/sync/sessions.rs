@@ -79,7 +79,14 @@ impl Roots {
             None => (rest, None),
         };
         let (_, base) = self.0.iter().find(|(n, _)| n == name)?;
-        let sep = std::path::MAIN_SEPARATOR.to_string();
+        // Use the separator the root itself is written with, so a path is never mixed.
+        let sep = if base.contains('\\') || base.as_bytes().get(1) == Some(&b':') {
+            "\\".to_string()
+        } else if base.contains('/') {
+            "/".to_string()
+        } else {
+            std::path::MAIN_SEPARATOR.to_string()
+        };
         let mut out = base.trim_end_matches(['/', '\\']).to_string();
         if let Some(rel) = rel {
             if rel.split('/').any(|c| c == "..") {
@@ -456,11 +463,7 @@ mod tests {
         let win = Roots::new(&[Root { name: "code".into(), path: "D:\\work\\code".into() }]);
         let back = rewrite_jsonl(s.as_bytes(), &|c| win.to_local(c));
         let back = String::from_utf8(back).unwrap();
-        if cfg!(windows) {
-            assert!(back.contains(r#""cwd":"D:\\work\\code\\app""#));
-        } else {
-            assert!(back.contains(r#""cwd":"D:\\work\\code/app""#));
-        }
+        assert!(back.contains(r#""cwd":"D:\\work\\code\\app""#), "{back}");
     }
 
     #[test]
