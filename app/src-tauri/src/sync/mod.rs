@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use sessions::{Cache, Entry, Index, Roots};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -83,6 +84,13 @@ struct Manifest {
     entries: Vec<Entry>,
 }
 
+struct Listener {
+    port: u16,
+    server: Arc<tiny_http::Server>,
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
 struct Inner {
     device_id: String,
     projects: std::path::PathBuf,
@@ -95,7 +103,7 @@ struct Inner {
     index: Mutex<Option<(Instant, Arc<Index>)>>,
     status: Mutex<SyncStatus>,
     discovered: Mutex<HashMap<String, Discovered>>,
-    server: Mutex<Option<Arc<tiny_http::Server>>>,
+    server: Mutex<Option<Listener>>,
     mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
     trigger: Mutex<bool>,
     trigger_cv: Condvar,
@@ -200,15 +208,19 @@ impl SyncService {
             }
             let Some(pass) = passphrase else { bail!("Set a sync passphrase to turn sync on.") };
             *self.0.key.lock() = Some(SyncKey::derive(&pass));
-            self.start_server(settings.port)?;
-            if !self.0.discovery {
-                return Ok(());
+            // Without a listener this computer can still pull from others, so keep going and
+            // report the failure instead of turning sync off.
+            let listen = self.start_server(settings.port);
+            if self.0.discovery {
+                if let Err(e) = self.start_mdns(&settings, listen.is_ok()) {
+                    // Discovery is optional; manual peers still work.
+                    let mut st = self.0.status.lock();
+                    if st.last_error.is_none() {
+                        st.last_error = Some(format!("Automatic discovery unavailable: {e}"));
+                    }
+                }
             }
-            if let Err(e) = self.start_mdns(&settings) {
-                // Discovery is optional; manual peers still work.
-                self.0.status.lock().last_error = Some(format!("mDNS unavailable: {e}"));
-            }
-            Ok(())
+            listen
         })();
         if let Err(e) = &result {
             self.0.status.lock().last_error = Some(e.to_string());
@@ -219,9 +231,7 @@ impl SyncService {
     }
 
     fn stop(&self) {
-        if let Some(server) = self.0.server.lock().take() {
-            server.unblock();
-        }
+        self.stop_server();
         if let Some(d) = self.0.mdns.lock().take() {
             let _ = d.shutdown();
         }
@@ -232,22 +242,50 @@ impl SyncService {
     // ── server ─────────────────────────────────────────────────────────────
 
     fn start_server(&self, port: u16) -> Result<()> {
-        let server = Arc::new(
-            tiny_http::Server::http((self.0.bind_ip, port)).map_err(|e| anyhow!("could not listen on port {port}: {e}"))?,
-        );
-        *self.0.server.lock() = Some(server.clone());
-        self.0.status.lock().listening = Some(port);
+        // The previous listener may still be releasing the port; give it a moment.
+        let mut attempt = 0;
+        let server = loop {
+            match tiny_http::Server::http((self.0.bind_ip, port)) {
+                Ok(s) => break Arc::new(s),
+                Err(_) if attempt < 15 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                Err(e) => bail!(
+                    "Not listening: port {port} is unavailable ({e}). Close whatever else uses it, or pick another port under Advanced on every computer."
+                ),
+            }
+        };
+        let stop = Arc::new(AtomicBool::new(false));
         let svc = self.clone();
-        std::thread::Builder::new()
-            .name("sync-server".into())
-            .spawn(move || {
-                for req in server.incoming_requests() {
+        let (srv, flag) = (server.clone(), stop.clone());
+        let thread = std::thread::Builder::new().name("sync-server".into()).spawn(move || loop {
+            match srv.recv() {
+                Ok(req) => {
                     let svc = svc.clone();
                     std::thread::spawn(move || svc.handle(req));
                 }
-            })
-            .ok();
+                Err(_) if flag.load(Ordering::SeqCst) => break,
+                // A failed accept must not end the server.
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        })?;
+        *self.0.server.lock() = Some(Listener { port, server, stop, thread });
+        self.0.status.lock().listening = Some(port);
         Ok(())
+    }
+
+    fn stop_server(&self) {
+        let listener = self.0.server.lock().take();
+        let Some(l) = listener else { return };
+        l.stop.store(true, Ordering::SeqCst);
+        l.server.unblock();
+        let _ = l.thread.join();
+        // Dropping the last handle makes tiny_http end its accept loop, but it wakes that loop by
+        // connecting to the bound address. 0.0.0.0 cannot be connected to on Windows, so the
+        // listening socket would stay open forever and the next bind would fail. Wake it here.
+        drop(l.server);
+        let _ = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, l.port)), Duration::from_millis(500));
     }
 
     fn handle(&self, mut req: tiny_http::Request) {
@@ -312,7 +350,7 @@ impl SyncService {
 
     // ── discovery ──────────────────────────────────────────────────────────
 
-    fn start_mdns(&self, settings: &SyncSettings) -> Result<()> {
+    fn start_mdns(&self, settings: &SyncSettings, advertise: bool) -> Result<()> {
         let daemon = mdns_sd::ServiceDaemon::new()?;
         let short: String = self.0.device_id.chars().take(8).collect();
         let props: HashMap<String, String> = [
@@ -330,7 +368,9 @@ impl SyncService {
             props,
         )?
         .enable_addr_auto();
-        daemon.register(info)?;
+        if advertise {
+            daemon.register(info)?;
+        }
         let rx = daemon.browse(SERVICE_TYPE)?;
         *self.0.mdns.lock() = Some(daemon);
 
@@ -401,7 +441,16 @@ impl SyncService {
             .map_err(|e| match e {
                 ureq::Error::Status(401, _) => anyhow!("peer rejected us: sync passphrases differ"),
                 ureq::Error::Status(c, _) => anyhow!("peer answered HTTP {c}"),
-                ureq::Error::Transport(t) => anyhow!("{t}"),
+                ureq::Error::Transport(t) => {
+                    let msg = t.to_string();
+                    if msg.contains("timed out") {
+                        anyhow!("no answer from {addr} — check the address, that Claude Switch is running there with sync on, and that its firewall allows Claude Switch")
+                    } else if msg.contains("refused") {
+                        anyhow!("{addr} is reachable but nothing is listening — is sync on there, and on the same port?")
+                    } else {
+                        anyhow!("{msg}")
+                    }
+                }
             })?;
         let mut buf = vec![];
         resp.into_reader().take(512 << 20).read_to_end(&mut buf)?;
@@ -513,9 +562,6 @@ impl SyncService {
             st.local_files = local_files;
             st.total_pulled += pulled_total;
             st.conflicts += conflicts;
-            if st.last_error.as_deref().map(|e| !e.starts_with("mDNS")).unwrap_or(false) {
-                st.last_error = None;
-            }
         }
         self.changed();
     }
@@ -612,6 +658,13 @@ mod tests {
         run(&c);
         let err = c.status().peers[0].error.clone().unwrap_or_default();
         assert!(err.contains("passphrases differ"), "{err}");
+
+        // Saving settings restarts the listener on the same port; it must come back.
+        a.restart_with(Some("shared secret 123".into())).unwrap();
+        a.restart_with(Some("shared secret 123".into())).unwrap();
+        assert_eq!(a.status().listening, Some(pa));
+        run(&b);
+        assert!(b.status().peers.iter().all(|p| p.error.is_none()), "{:?}", b.status().peers);
 
         a.stop();
         b.stop();
