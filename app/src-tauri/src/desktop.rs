@@ -35,36 +35,55 @@ pub fn data_dir() -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        // A Store/MSIX install keeps its data under Packages\<package>\LocalCache, a regular
-        // install under %APPDATA%. Old copies of either can be left behind, so use the one
-        // Claude Desktop wrote to most recently.
-        let mut found: Vec<PathBuf> = vec![];
-        if let Some(local) = dirs::data_local_dir() {
-            if let Ok(rd) = std::fs::read_dir(local.join("Packages")) {
-                for e in rd.flatten() {
-                    let name = e.file_name().to_string_lossy().to_lowercase();
-                    if name.starts_with("claude_") || name.starts_with("anthropic") {
-                        found.push(e.path().join("LocalCache").join("Roaming").join("Claude"));
-                    }
-                }
-            }
-        }
-        let roaming = dirs::config_dir().map(|d| d.join("Claude"));
-        found.extend(roaming.clone());
-        found
+        windows_candidates()
             .into_iter()
             .filter_map(|p| {
                 let t = std::fs::metadata(p.join("config.json")).ok().map(|m| crate::util::mtime_ms(&m))?;
                 Some((t, p))
             })
+            // Old copies can be left behind after a reinstall or a data move: use the folder
+            // Claude Desktop wrote to most recently.
             .max_by_key(|(t, _)| *t)
             .map(|(_, p)| p)
-            .or(roaming)
+            .or_else(|| dirs::config_dir().map(|d| d.join("Claude")))
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         dirs::config_dir().map(|d| d.join("Claude"))
     }
+}
+
+/// Every place Claude Desktop for Windows keeps its data, depending on how and when it was
+/// installed:
+/// - `%LOCALAPPDATA%\Claude-Data\<package family>`: current packaged (MSIX) installs, including
+///   ones from the regular installer. Desktop moves its data here out of the package's
+///   virtualized folder and leaves a `.user-data-left.*` marker behind.
+/// - `%LOCALAPPDATA%\Packages\<package>\LocalCache\Roaming\Claude`: older packaged installs.
+/// - `%APPDATA%\Claude`: classic (Squirrel) installs.
+#[cfg(windows)]
+fn windows_candidates() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = vec![];
+    let family = |name: &str| {
+        let n = name.to_lowercase();
+        n.starts_with("claude_") || n.starts_with("anthropicpbc.claude_")
+    };
+    if let Some(local) = dirs::data_local_dir() {
+        for (dir, leaf) in [(local.join("Claude-Data"), None), (local.join("Packages"), Some("LocalCache\\Roaming\\Claude"))] {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if family(&name) {
+                        found.push(match leaf {
+                            Some(l) => e.path().join(l),
+                            None => e.path(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    found.extend(dirs::config_dir().map(|d| d.join("Claude")));
+    found
 }
 
 fn config_path(data: &Path) -> PathBuf {
@@ -167,21 +186,31 @@ pub fn restore(data: &Path, src: &Path) -> Result<()> {
     Ok(())
 }
 
-fn log_file(data: &Path) -> Option<PathBuf> {
+fn log_files(data: &Path) -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let _ = data;
-        dirs::home_dir().map(|h| h.join("Library/Logs/Claude/main.log"))
+        dirs::home_dir().map(|h| h.join("Library/Logs/Claude/main.log")).into_iter().collect()
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Some(data.join("logs").join("main.log"))
+        let mut v = vec![data.join("logs").join("main.log")];
+        v.extend(dirs::data_local_dir().map(|d| d.join("Claude").join("logs").join("main.log")));
+        v.extend(dirs::config_dir().map(|d| d.join("Claude").join("logs").join("main.log")));
+        v.dedup();
+        v
     }
 }
 
-/// Current size of Desktop's main log, to read only what is written after this point.
-pub fn log_len(data: &Path) -> u64 {
-    log_file(data).and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0)
+/// Current size of each of Desktop's logs, to read only what is written after this point.
+pub fn log_marks(data: &Path) -> Vec<(PathBuf, u64)> {
+    log_files(data)
+        .into_iter()
+        .map(|p| {
+            let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            (p, len)
+        })
+        .collect()
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -189,15 +218,24 @@ fn is_uuid(s: &str) -> bool {
         && s.char_indices().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
 }
 
-/// Last account id Desktop's log mentions after byte `from` (`accountId=` / `acct:` entries).
-pub fn account_from_log(data: &Path, from: u64) -> Option<String> {
-    let mut f = std::fs::File::open(log_file(data)?).ok()?;
-    let len = f.metadata().ok()?.len();
-    let start = if len < from { 0 } else { from }.max(len.saturating_sub(8 << 20));
-    f.seek(SeekFrom::Start(start)).ok()?;
-    let mut buf = vec![];
-    f.read_to_end(&mut buf).ok()?;
-    find_last_account(&String::from_utf8_lossy(&buf))
+/// Last account id Desktop's logs mention since `marks` (`accountId=` / `acct:` entries),
+/// taken from the log written most recently.
+pub fn account_from_logs(marks: &[(PathBuf, u64)]) -> Option<String> {
+    marks
+        .iter()
+        .filter_map(|(path, from)| {
+            let mut f = std::fs::File::open(path).ok()?;
+            let meta = f.metadata().ok()?;
+            let len = meta.len();
+            let start = if len < *from { 0 } else { *from }.max(len.saturating_sub(8 << 20));
+            f.seek(SeekFrom::Start(start)).ok()?;
+            let mut buf = vec![];
+            f.read_to_end(&mut buf).ok()?;
+            let id = find_last_account(&String::from_utf8_lossy(&buf))?;
+            Some((crate::util::mtime_ms(&meta), id))
+        })
+        .max_by_key(|(t, _)| *t)
+        .map(|(_, id)| id)
 }
 
 fn find_last_account(text: &str) -> Option<String> {

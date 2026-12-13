@@ -51,8 +51,8 @@ pub struct Overview {
 struct PendingAdd {
     previous_desktop: Option<String>,
     previous_cli: Option<String>,
-    /// Size of Desktop's log when the add started.
-    log_from: u64,
+    /// Size of Desktop's logs when the add started.
+    log_marks: Vec<(std::path::PathBuf, u64)>,
 }
 
 pub struct Manager {
@@ -241,13 +241,13 @@ impl Manager {
         let result = (|| -> Result<()> {
             let previous_desktop = self.capture_desktop()?;
             let previous_cli = self.capture_cli()?;
-            let mut log_from = 0;
+            let mut log_marks = vec![];
             if let Some(data) = desktop::data_dir() {
                 desktop::clear(&data)?;
-                log_from = desktop::log_len(&data);
+                log_marks = desktop::log_marks(&data);
             }
             self.set_desktop_hint(None)?;
-            *self.pending_add.lock() = Some(PendingAdd { previous_desktop, previous_cli, log_from });
+            *self.pending_add.lock() = Some(PendingAdd { previous_desktop, previous_cli, log_marks });
             Ok(())
         })();
         let launched = self.launch_desktop();
@@ -289,9 +289,9 @@ impl Manager {
     pub fn add_live(&self) -> Live {
         let mut live = Live::read();
         if live.desktop.is_none() && live.desktop_probe.token {
-            let from = self.pending_add.lock().as_ref().map(|p| p.log_from);
-            if let (Some(from), Some(data)) = (from, desktop::data_dir()) {
-                live.desktop = desktop::account_from_log(&data, from);
+            let marks = self.pending_add.lock().as_ref().map(|p| p.log_marks.clone());
+            if let Some(marks) = marks {
+                live.desktop = desktop::account_from_logs(&marks);
             }
         }
         live
