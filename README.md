@@ -29,6 +29,10 @@ New in 1.5: live 5-hour and weekly usage for every account, which account has ro
 
 > **Using OpenAI Codex too?** The same idea for Codex: [codex-switch](https://github.com/SaschaHeyer/codex-switch) (free CLI) and [Switch for Codex](https://codexswitch.dev) (Mac app).
 
+## GUI app (macOS menu bar / Windows tray)
+
+`app/` contains a desktop app built with Tauri: switch accounts from the menu bar, with Claude Desktop restarting automatically, add accounts by signing in, and sync Claude Code sessions between computers on the same network. See [app/README.md](app/README.md).
+
 ## The Problem
 
 Claude Code stores one login per machine. If you have a **work account** (Team/Enterprise) and a **personal account** (Pro/Max), you have to `/logout` and `/login` every time you switch. That gets old fast.

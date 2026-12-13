@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Claude Switch</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <nav class="tabs" role="tablist">
+    <a href="#accounts" data-route="accounts" role="tab">Accounts</a>
+    <a href="#add" data-route="add" role="tab">Add Account</a>
+    <a href="#sync" data-route="sync" role="tab">Sync</a>
+  </nav>
+
+  <!-- ── Accounts ─────────────────────────────────────────── -->
+  <main id="view-accounts" class="view" hidden>
+    <h1>Accounts</h1>
+    <p class="muted">Pick an account to switch to. Claude Desktop quits and reopens signed in as that account, and the Claude Code CLI switches with it.</p>
+    <ul id="account-list" class="list"></ul>
+    <div class="row end">
+      <a class="button" href="#add">Add Account…</a>
+    </div>
+    <div id="cli-hint" class="note" hidden></div>
+  </main>
+
+  <!-- ── Add account ──────────────────────────────────────── -->
+  <main id="view-add" class="view" hidden>
+    <h1>Add an account</h1>
+
+    <section id="add-intro">
+      <p>Claude Desktop will be signed out of the current account and reopened on its sign-in screen. The current login is saved first, so you can switch back from the menu at any time.</p>
+      <label class="field">
+        <span>Name for this account <em class="muted">(optional)</em></span>
+        <input id="add-label" type="text" placeholder="e.g. Work" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="warn small">Anything running in Claude Desktop, including Code sessions, stops when it restarts.</p>
+      <div class="row end">
+        <button id="add-start" class="primary">Sign Out and Restart Claude</button>
+      </div>
+    </section>
+
+    <section id="add-steps" hidden>
+      <ol class="steps">
+        <li id="step-desktop">
+          <div class="step-title">Sign in to Claude Desktop</div>
+          <div class="step-body">
+            <p class="muted">Use the sign-in screen in the Claude window that just opened.</p>
+            <div id="desktop-state" class="status pending">Waiting for sign-in…</div>
+          </div>
+        </li>
+        <li id="step-cli">
+          <div class="step-title">Sign in to the Claude Code CLI <em class="muted">(optional)</em></div>
+          <div class="step-body">
+            <p class="muted">Runs <code>claude auth login</code> so <code>claude</code> in your terminal uses the same account. A browser window opens for you to approve.</p>
+            <div class="row">
+              <button id="cli-login">Sign In to CLI</button>
+              <button id="cli-cancel" hidden>Stop</button>
+            </div>
+            <pre id="cli-output" class="log" hidden></pre>
+            <div id="cli-input-row" class="row" hidden>
+              <input id="cli-input" type="text" placeholder="Paste the code from the browser here, if asked" autocomplete="off" spellcheck="false">
+              <button id="cli-send">Send</button>
+            </div>
+            <div id="cli-state" class="status" hidden></div>
+          </div>
+        </li>
+      </ol>
+      <label class="field">
+        <span>Name for this account <em class="muted">(optional)</em></span>
+        <input id="add-label-2" type="text" placeholder="e.g. Work" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="row end">
+        <button id="add-cancel">Cancel and Restore Previous</button>
+        <button id="add-finish" class="primary" disabled>Finish</button>
+      </div>
+    </section>
+    <div id="add-error" class="error" hidden></div>
+  </main>
+
+  <!-- ── Sync ─────────────────────────────────────────────── -->
+  <main id="view-sync" class="view" hidden>
+    <h1>Sync Claude Code sessions</h1>
+    <p class="muted">Keeps <code>~/.claude/projects</code> in sync with your other computers on the same network, so <code>/resume</code> finds the same conversations on each. Turn it on with the same passphrase on every machine.</p>
+
+    <label class="switch">
+      <input id="sync-enabled" type="checkbox">
+      <span>Sync with other computers</span>
+    </label>
+
+    <div class="grid">
+      <label class="field">
+        <span>This computer's name</span>
+        <input id="sync-name" type="text" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Passphrase</span>
+        <input id="sync-pass" type="password" autocomplete="new-password" placeholder="At least 8 characters">
+      </label>
+    </div>
+
+    <h2>Folders</h2>
+    <p class="muted small">Sessions are matched by folder. Give the same name to the folder that holds your projects on each computer, for example <code>code</code> → <code>/Users/me/code</code> on the Mac and <code>D:\code</code> on Windows. Sessions outside these folders stay on this computer.</p>
+    <table class="roots">
+      <thead><tr><th>Name</th><th>Path on this computer</th><th></th></tr></thead>
+      <tbody id="roots-body"></tbody>
+    </table>
+    <div class="row"><button id="root-add" class="small-btn">Add Folder</button></div>
+
+    <details>
+      <summary>Advanced</summary>
+      <div class="grid">
+        <label class="field">
+          <span>Port</span>
+          <input id="sync-port" type="number" min="1024" max="65535">
+        </label>
+        <label class="field">
+          <span>Sync every (seconds)</span>
+          <input id="sync-interval" type="number" min="15" max="3600">
+        </label>
+      </div>
+      <label class="field">
+        <span>Other computers' addresses <em class="muted">(only needed if they aren't found automatically)</em></span>
+        <textarea id="sync-peers" rows="2" placeholder="192.168.1.20:47813" spellcheck="false"></textarea>
+      </label>
+    </details>
+
+    <div class="row end">
+      <button id="sync-now">Sync Now</button>
+      <button id="sync-save" class="primary">Save</button>
+    </div>
+    <div id="sync-error" class="error" hidden></div>
+
+    <h2>Status</h2>
+    <div id="sync-status" class="status-box"></div>
+  </main>
+</body>
+</html>
