@@ -2,42 +2,104 @@
 
 # Claude Switch
 
-**Run your work and personal Claude Code accounts side by side.**
+**Switch Claude accounts from the menu bar, and keep Claude Code sessions in sync between your Mac and Windows PC.**
 
-One machine. Multiple logins. Zero friction.
+[![Latest release](https://img.shields.io/github/v/release/berkormanli/claude-switch-app)](https://github.com/berkormanli/claude-switch-app/releases/latest)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+[![macOS](https://img.shields.io/badge/macOS-menu%20bar-brightgreen.svg)](https://github.com/berkormanli/claude-switch-app/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-tray-brightgreen.svg)](https://github.com/berkormanli/claude-switch-app/releases/latest)
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![macOS](https://img.shields.io/badge/macOS-supported-brightgreen.svg)]()
-[![Linux](https://img.shields.io/badge/Linux-supported-brightgreen.svg)]()
-[![Claude Code](https://img.shields.io/badge/Claude%20Code-v2.x-blueviolet.svg)](https://docs.anthropic.com/en/docs/claude-code)
-
-<img src="usage.png" alt="Claude Switch interactive menu" width="600">
+<img src="docs/screenshots/accounts.png" alt="Claude Switch: the accounts window with three saved accounts" width="460">
 
 </div>
 
 ---
 
-## New: Claude Switch for Mac
+Claude Desktop and Claude Code each hold one login at a time. If you have a work account and a personal one, changing between them means signing out and back in, in both places. Claude Switch keeps every account you sign in with and moves Claude to another one with a click.
 
-A native Mac app for **Claude Desktop and Claude Code**. Every account opens in its own window with its own login, all at the same time, one click away in the menu bar. Already on Multi-Claude? Your profiles come over in one click, straight from their existing folders.
+It is a small desktop app: a **menu bar app on macOS** and a **tray app on Windows**.
 
-New in 1.5: live 5-hour and weekly usage for every account, which account has room right now, and Clean up for the worktrees and caches Claude leaves behind. [Watch it in 50 seconds](https://youtu.be/2rhYhxt1MEA).
+## What it does
 
-**$9.99 once, no subscription, at [claudeswitch.dev](https://claudeswitch.dev).** The CLI below stays free and open source, and both use the same profiles.
+- **Switch accounts in one click.** Pick an account in the menu. Claude Desktop quits, comes back signed in as that account, and the Claude Code CLI (`claude` in your terminal) switches with it.
+- **Add an account by signing in.** *Add Account…* saves the account you are on, opens Claude Desktop's sign-in screen, and waits for you to sign in. Optionally it runs `claude auth login` so the CLI gets the same account. Cancel at any point and you are back where you started.
+- **Sync Claude Code sessions between computers.** With sync on, your Mac and your PC share `~/.claude/projects` over the local network, so `/resume` on either one finds the conversations you had on the other, with their folder paths translated between macOS and Windows.
+
+## Screenshots
+
+| Adding an account | Syncing sessions |
+|---|---|
+| <img src="docs/screenshots/add.png" alt="Add Account: Claude Desktop and the CLI both signed in to the new account" width="400"> | <img src="docs/screenshots/sync.png" alt="Sync settings with another computer found on the network" width="400"> |
+
+The screenshots use made-up demo accounts.
+
+## Download
+
+Get the latest version from [Releases](https://github.com/berkormanli/claude-switch-app/releases/latest):
+
+| Platform | File |
+|---|---|
+| Windows 10/11 (x64) | `Claude.Switch_<version>_x64-setup.exe` |
+| macOS (Apple silicon) | `Claude.Switch_<version>_aarch64.dmg` |
+
+The builds are not code-signed, so the first launch shows a warning:
+
+- **Windows:** SmartScreen says "Windows protected your PC". Choose **More info → Run anyway**.
+- **macOS:** copy the app to Applications. If macOS says it is damaged or can't be opened, run this once:
+
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/Claude Switch.app"
+  ```
+
+## Using it
+
+1. Start Claude Switch. Its icon appears in the menu bar (macOS) or the notification area (Windows), and the account you are signed in with now is listed.
+2. Choose **Add Account…**, then **Sign Out and Restart Claude**. Sign in to Claude Desktop with the other account. If you use the CLI, click **Sign In to CLI** and approve it in the browser. Give the account a name and click **Finish**.
+3. From then on, pick an account in the menu to switch. Claude Desktop restarts on its own.
+
+**Manage Accounts…** opens the same window to rename or remove accounts. **Open at Login** starts Claude Switch with your computer.
+
+### Syncing sessions between a Mac and a PC
+
+1. On both computers, open **Sync Settings…**, turn on **Sync with other computers**, and enter the **same passphrase** (8+ characters).
+2. Under **Folders**, give the folder that holds your projects the same name on each computer, for example `code` → `/Users/you/code` on the Mac and `code` → `D:\code` on Windows. Sessions in folders outside these stay on that computer.
+3. Click **Save**. The computers find each other automatically on the same network (or add the other one's address under **Advanced**) and sync every minute.
+
+On Windows, allow Claude Switch through the firewall on **private networks** when asked, and make sure the network is set to Private.
+
+## How it works
+
+- **Switching** quits Claude Desktop, saves its login (cookies, web storage and the account keys in its `config.json`) for the account you are leaving, puts back the saved login of the account you picked, and starts Claude Desktop again. The CLI login (`~/.claude/.credentials.json` on Windows, the Keychain on macOS) is swapped at the same time. Other Claude settings, extensions and Code-tab sessions are left alone.
+- **Logins stay on your computer.** CLI tokens are kept in the macOS Keychain or protected with Windows DPAPI. Claude Desktop's saved logins stay encrypted with its own per-computer key, so they only work on the computer they came from. Nothing is sent anywhere.
+- **Sync** sends only Claude Code session files (`~/.claude/projects`), never logins. Each computer runs a small server on TCP port 47813 and announces itself with Bonjour/mDNS. Everything it sends is encrypted with a key made from your passphrase, and a computer without the same passphrase is refused. A conversation continued on both computers keeps the longer copy, and the other one is backed up first.
+
+## Build from source
+
+Requires Rust (stable) and Node 18+.
+
+```bash
+cd app
+npm install
+npx tauri build            # macOS: .app + .dmg, Windows: NSIS installer
+```
+
+More detail, including tests and how releases are published, is in [app/README.md](app/README.md).
 
 ---
 
-> **Using OpenAI Codex too?** The same idea for Codex: [codex-switch](https://github.com/SaschaHeyer/codex-switch) (free CLI) and [Switch for Codex](https://codexswitch.dev) (Mac app).
+## Command-line tool (`claude-switch`)
 
-## GUI app (macOS menu bar / Windows tray)
+This repository started as a fork of [SaschaHeyer/claude-switch](https://github.com/SaschaHeyer/claude-switch), a command-line tool that runs Claude Code with separate profiles side by side. It is still here, unchanged, and works independently of the desktop app.
 
-`app/` contains a desktop app built with Tauri: switch accounts from the menu bar, with Claude Desktop restarting automatically, add accounts by signing in, and sync Claude Code sessions between computers on the same network. See [app/README.md](app/README.md).
+<div align="center">
+<img src="usage.png" alt="claude-switch interactive menu" width="600">
+</div>
 
-## The Problem
+### The Problem
 
 Claude Code stores one login per machine. If you have a **work account** (Team/Enterprise) and a **personal account** (Pro/Max), you have to `/logout` and `/login` every time you switch. That gets old fast.
 
-## The Fix
+### The Fix
 
 ```bash
 claude-switch work        # launches Claude with your work account
@@ -48,7 +110,7 @@ That's it. Both can run in separate terminals, simultaneously.
 
 ---
 
-## Install
+### Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SaschaHeyer/claude-switch/main/install.sh | sh
@@ -89,16 +151,16 @@ curl -fsSL https://raw.githubusercontent.com/SaschaHeyer/claude-switch/main/inst
 
 ---
 
-## Quick Start
+### Quick Start
 
-### 1. Create profiles
+#### 1. Create profiles
 
 ```bash
 claude-switch create work
 claude-switch create personal
 ```
 
-### 2. Launch Claude with a profile
+#### 2. Launch Claude with a profile
 
 ```bash
 claude-switch work
@@ -108,7 +170,7 @@ Claude opens with that profile's account. On first launch, it'll ask you to log 
 
 `create` also adds a `claude-<name>` shortcut (e.g. `claude-work`) to your shell: an alias in `~/.zshrc` for zsh, and a function in `~/.config/fish/functions/` for fish. `delete` removes it again.
 
-### 3. Run both side by side
+#### 3. Run both side by side
 
 Open two terminals:
 
@@ -121,7 +183,7 @@ Each runs with its own OAuth session, history, and usage tracking. Your skills, 
 
 ---
 
-## Commands
+### Commands
 
 | Command | Description |
 |---------|-------------|
@@ -135,7 +197,7 @@ Each runs with its own OAuth session, history, and usage tracking. Your skills, 
 
 ---
 
-## How It Works
+### How It Works
 
 Claude Code reads its config from `~/.claude/`. Claude Switch creates separate directories (`~/.claude-work/`, `~/.claude-personal/`) and tells Claude which one to use via `CLAUDE_CONFIG_DIR`.
 
@@ -157,7 +219,7 @@ Claude Code reads its config from `~/.claude/`. Claude Switch creates separate d
 - Usage tracking
 - Project permissions
 
-### Syncing sessions across profiles
+#### Syncing sessions across profiles
 
 Hit your usage limit on one profile? Sync sessions to another and `/resume` right where you left off:
 
@@ -171,7 +233,7 @@ claude-switch sync -v        # show per-file detail
 
 ---
 
-## FAQ
+### FAQ
 
 <details>
 <summary><strong>Does this work with Claude Pro, Max, Team, and Enterprise?</strong></summary>
@@ -243,7 +305,7 @@ No. Claude Switch is a local shell script that manages separate `~/.claude/` con
 
 ---
 
-## Requirements
+### Requirements
 
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) v2.x+
 - [gum](https://github.com/charmbracelet/gum) (auto-installed via Homebrew if missing)
