@@ -1,6 +1,6 @@
 [package]
 name = "claude-switch-gui"
-version = "0.1.2"
+version = "1.0.0"
 description = "Menu bar / tray app to switch Claude accounts and sync Claude Code sessions over LAN"
 edition = "2021"
 
