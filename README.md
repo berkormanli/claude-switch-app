@@ -9,7 +9,7 @@
 [![macOS](https://img.shields.io/badge/macOS-menu%20bar-brightgreen.svg)](https://github.com/berkormanli/claude-switch-app/releases/latest)
 [![Windows](https://img.shields.io/badge/Windows-tray-brightgreen.svg)](https://github.com/berkormanli/claude-switch-app/releases/latest)
 
-<img src="docs/screenshots/accounts.png" alt="Claude Switch: the accounts window with three saved accounts" width="460">
+<img src="docs/screenshots/menu.png" alt="The Claude Switch menu in the macOS menu bar, listing three accounts" width="300">
 
 </div>
 
@@ -27,9 +27,9 @@ It is a small desktop app: a **menu bar app on macOS** and a **tray app on Windo
 
 ## Screenshots
 
-| Adding an account | Syncing sessions |
-|---|---|
-| <img src="docs/screenshots/add.png" alt="Add Account: Claude Desktop and the CLI both signed in to the new account" width="400"> | <img src="docs/screenshots/sync.png" alt="Sync settings with another computer found on the network" width="400"> |
+| Accounts | Adding an account | Syncing sessions |
+|---|---|---|
+| <img src="docs/screenshots/accounts.png" alt="The accounts window with three saved accounts" width="280"> | <img src="docs/screenshots/add.png" alt="Add Account: Claude Desktop and the CLI both signed in to the new account" width="280"> | <img src="docs/screenshots/sync.png" alt="Sync settings with another computer found on the network" width="280"> |
 
 The screenshots use made-up demo accounts.
 
