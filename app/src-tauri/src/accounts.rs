@@ -12,13 +12,16 @@ use serde::Serialize;
 pub struct Live {
     /// Account the Desktop app is signed in with.
     pub desktop: Option<String>,
+    /// Where the Desktop login was looked for and what was found there.
+    pub desktop_probe: desktop::Probe,
     /// Account the Claude Code CLI is signed in with.
     pub cli: cli::Live,
 }
 
 impl Live {
     pub fn read() -> Live {
-        Live { desktop: desktop::data_dir().and_then(|d| desktop::current_account(&d)), cli: cli::live() }
+        let probe = desktop::data_dir().map(|d| desktop::probe(&d)).unwrap_or_default();
+        Live { desktop: probe.account.clone(), desktop_probe: probe, cli: cli::live() }
     }
     pub fn current(&self) -> Option<String> {
         self.desktop.clone().or_else(|| self.cli.uuid.clone())
@@ -48,6 +51,8 @@ pub struct Overview {
 struct PendingAdd {
     previous_desktop: Option<String>,
     previous_cli: Option<String>,
+    /// Size of Desktop's log when the add started.
+    log_from: u64,
 }
 
 pub struct Manager {
@@ -133,9 +138,14 @@ impl Manager {
     /// Save the live Desktop login under its account. Desktop must not be running.
     fn capture_desktop(&self) -> Result<Option<String>> {
         let Some(data) = desktop::data_dir() else { return Ok(None) };
-        let Some(id) = desktop::current_account(&data) else { return Ok(None) };
-        desktop::snapshot(&data, &account_dir(&id).join("desktop"))?;
+        let probe = desktop::probe(&data);
+        let hint = || self.state.lock().desktop_hint.clone();
+        let Some(id) = probe.account.clone().or_else(|| if probe.token { hint() } else { None }) else {
+            return Ok(None);
+        };
+        desktop::snapshot(&data, &account_dir(&id).join("desktop"), &id)?;
         let mut st = self.state.lock();
+        st.desktop_hint = Some(id.clone());
         st.upsert(&id).has_desktop = true;
         st.save()?;
         Ok(Some(id))
@@ -199,9 +209,11 @@ impl Manager {
                 let snap = account_dir(id).join("desktop");
                 if desktop::has_snapshot(&snap) {
                     desktop::restore(&data, &snap)?;
+                    self.set_desktop_hint(Some(id))?;
                 } else if desktop::current_account(&data).as_deref() != Some(id) {
                     // Never signed in to Desktop with this account here: show the sign-in screen.
                     desktop::clear(&data)?;
+                    self.set_desktop_hint(None)?;
                 }
             }
             if target.has_cli {
@@ -229,10 +241,13 @@ impl Manager {
         let result = (|| -> Result<()> {
             let previous_desktop = self.capture_desktop()?;
             let previous_cli = self.capture_cli()?;
+            let mut log_from = 0;
             if let Some(data) = desktop::data_dir() {
                 desktop::clear(&data)?;
+                log_from = desktop::log_len(&data);
             }
-            *self.pending_add.lock() = Some(PendingAdd { previous_desktop, previous_cli });
+            self.set_desktop_hint(None)?;
+            *self.pending_add.lock() = Some(PendingAdd { previous_desktop, previous_cli, log_from });
             Ok(())
         })();
         let launched = self.launch_desktop();
@@ -242,7 +257,7 @@ impl Manager {
 
     pub fn finish_add(&self, label: &str) -> Result<Account> {
         let pending = self.pending_add.lock().clone().ok_or_else(|| anyhow!("No account is being added."))?;
-        let live = Live::read();
+        let live = self.add_live();
         let id = match (&live.desktop, &live.cli.uuid) {
             (Some(d), _) => d.clone(),
             (None, Some(c)) if pending.previous_cli.as_deref() != Some(c.as_str()) => c.clone(),
@@ -259,11 +274,33 @@ impl Manager {
             }
             apply_cli_profile(a, &live.cli);
             let a = a.clone();
+            if live.desktop.as_deref() == Some(id.as_str()) {
+                st.desktop_hint = Some(id.clone());
+            }
             st.save()?;
             a
         };
         *self.pending_add.lock() = None;
         Ok(account)
+    }
+
+    /// Live state while adding. Desktop can be signed in before it writes the account id
+    /// to config.json; its log names the account as soon as it is used, so fall back to that.
+    pub fn add_live(&self) -> Live {
+        let mut live = Live::read();
+        if live.desktop.is_none() && live.desktop_probe.token {
+            let from = self.pending_add.lock().as_ref().map(|p| p.log_from);
+            if let (Some(from), Some(data)) = (from, desktop::data_dir()) {
+                live.desktop = desktop::account_from_log(&data, from);
+            }
+        }
+        live
+    }
+
+    fn set_desktop_hint(&self, id: Option<&str>) -> Result<()> {
+        let mut st = self.state.lock();
+        st.desktop_hint = id.map(str::to_string);
+        st.save()
     }
 
     /// Abandon the add flow and go back to the account that was active before.

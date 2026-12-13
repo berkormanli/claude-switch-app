@@ -307,7 +307,7 @@ struct AddStatus {
 #[tauri::command]
 async fn add_status(state: State<'_, AppState>) -> Res<AddStatus> {
     let mgr = state.mgr.clone();
-    blocking(move || Ok(AddStatus { adding: mgr.is_adding(), live: Live::read() })).await
+    blocking(move || Ok(AddStatus { adding: mgr.is_adding(), live: mgr.add_live() })).await
 }
 
 #[tauri::command]

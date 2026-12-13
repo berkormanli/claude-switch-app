@@ -80,6 +80,10 @@ pub struct State {
     /// Windows: last seen Claude Desktop executable, used to relaunch the same install.
     #[serde(default)]
     pub desktop_exe: Option<String>,
+    /// Account whose login this app last put into Claude Desktop. Used when Desktop has a
+    /// sign-in but has not written its account id to config.json.
+    #[serde(default)]
+    pub desktop_hint: Option<String>,
     #[serde(default = "new_device_id")]
     pub device_id: String,
 }
@@ -90,7 +94,7 @@ fn new_device_id() -> String {
 
 impl Default for State {
     fn default() -> Self {
-        State { accounts: vec![], sync: SyncSettings::default(), desktop_exe: None, device_id: new_device_id() }
+        State { accounts: vec![], sync: SyncSettings::default(), desktop_exe: None, desktop_hint: None, device_id: new_device_id() }
     }
 }
 

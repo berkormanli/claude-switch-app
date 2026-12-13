@@ -135,8 +135,14 @@ function startAddPolling() {
       dEl.textContent = `Signed in ✓  (account ${short(d)}${d === prevDesktop ? ", the same account as before" : ""})`;
     } else {
       dEl.className = "status pending";
-      dEl.textContent = "Waiting for sign-in…";
+      dEl.textContent = st.live.desktopProbe.token
+        ? "Signed in, waiting for Claude Desktop to record which account it is…"
+        : "Waiting for sign-in…";
     }
+    const pr = st.live.desktopProbe;
+    $("desktop-detail").textContent = d ? "" : pr.dir
+      ? `Watching ${pr.dir} (sign-in token: ${pr.token ? "yes" : "no"}, cookies: ${pr.cookies ? "yes" : "no"}, account id: ${pr.account ? "yes" : "no"})`
+      : "Claude Desktop's data folder was not found.";
     const c = st.live.cli;
     const cEl = $("cli-state");
     if (c.uuid && (!addStart || c.uuid !== addStart.cli)) {
