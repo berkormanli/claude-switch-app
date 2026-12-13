@@ -59,7 +59,23 @@ cd src-tauri && cargo test # unit + end-to-end sync tests
 ```
 
 Windows installers must be built on Windows (or by the GitHub Actions workflow in
-`.github/workflows/gui.yml`, which builds both platforms).
+`.github/workflows/gui.yml`, which builds both platforms on every push and keeps the
+installers as run artifacts).
+
+## Releases
+
+Pushing a version tag publishes a GitHub Release with the Windows installer and the macOS
+`.dmg` (`.github/workflows/release.yml`). The script sets the version in `tauri.conf.json`,
+`Cargo.toml` and `package.json`, commits it and creates the tag:
+
+```bash
+app/scripts/release.sh 0.2.0
+git push origin HEAD v0.2.0
+```
+
+The release job stops if the tag does not match the app version. The installers are not
+code-signed, so Windows SmartScreen and macOS Gatekeeper warn on first launch; the release
+notes say how to get past that.
 
 ## Notes
 

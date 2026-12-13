@@ -1,0 +1,56 @@
+name: Release
+
+# Push a tag like v0.2.0 (see app/scripts/release.sh) to build both installers and publish
+# them as a GitHub Release. The tag must match the version in app/src-tauri/tauri.conf.json.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches app version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          conf=$(jq -r .version app/src-tauri/tauri.conf.json)
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -1)
+          echo "tag=$tag tauri.conf.json=$conf Cargo.toml=$cargo"
+          if [ "$tag" != "$conf" ] || [ "$tag" != "$cargo" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the app version ($conf / $cargo). Use app/scripts/release.sh."
+            exit 1
+          fi
+
+  build:
+    needs: check
+    uses: ./.github/workflows/gui.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la dist
+          cat > notes.md <<'NOTES'
+          ### Downloads
+          - **Windows:** `Claude.Switch_*_x64-setup.exe`
+          - **macOS (Apple silicon):** `Claude.Switch_*_aarch64.dmg`
+
+          These builds are not code-signed. On Windows, SmartScreen may say "Windows protected your PC": choose **More info → Run anyway**. On macOS, if it says the app is damaged or can't be opened, run `xattr -dr com.apple.quarantine "/Applications/Claude Switch.app"` once after copying it to Applications.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Claude Switch $GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --generate-notes \
+            --verify-tag

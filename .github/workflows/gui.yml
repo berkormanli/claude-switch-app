@@ -6,6 +6,8 @@ on:
   pull_request:
     paths: ["app/**"]
   workflow_dispatch:
+  # Used by release.yml to build the installers for a tagged version.
+  workflow_call:
 
 jobs:
   build:
